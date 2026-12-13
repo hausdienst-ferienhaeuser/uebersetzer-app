@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Übersetzer DE ⇄ UA</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Übersetzer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b2a5b">
+<style>
+  :root{
+    --bg:#0b2a5b; --bg2:#0f3570; --card:#123f84; --line:#2a5bab;
+    --text:#ffffff; --muted:#a9c2ea; --accent:#ffd400; --de:#3fa9ff; --uk:#ffd400; --err:#ff7a7a;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
+  body{display:grid;grid-template-rows:1fr auto 1fr;height:100dvh;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .half{display:flex;flex-direction:column;padding:14px 16px;gap:8px;min-height:0;transition:transform .3s}
+  .half.flipped{transform:rotate(180deg)}
+  .head{display:flex;align-items:center;justify-content:space-between;font-size:15px;color:var(--muted)}
+  .head b{font-size:16px;color:var(--text);letter-spacing:.3px}
+  .badge{font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08)}
+  .badge:empty,.via:empty{display:none}
+  .out{flex:1;min-height:0;overflow-y:auto;background:var(--card);border-radius:18px;padding:14px 16px;
+    font-size:26px;line-height:1.3;font-weight:600;word-wrap:break-word}
+  .out.live{opacity:.65;font-style:italic}
+  .out.wait{opacity:.5}
+  .out.err{color:var(--err);font-size:18px;font-weight:500}
+  .out .hint{font-size:17px;font-weight:400;color:var(--muted)}
+  .own{min-height:22px;font-size:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .own::before{content:"🗣 ";opacity:.8}
+  .own:empty::before{content:""}
+  .controls{display:flex;align-items:center;justify-content:center;gap:22px}
+  .btn{width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--bg2);color:var(--text);
+    font-size:22px;display:grid;place-items:center;cursor:pointer}
+  .mic{width:84px;height:84px;border-radius:50%;font-size:36px;border:none;color:#06204a;display:grid;place-items:center;cursor:pointer}
+  #half-de .mic{background:var(--de)}
+  #half-uk .mic{background:var(--uk)}
+  .mic.on{animation:pulse 1.1s infinite;background:#ff4d4d!important;color:#fff}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,77,77,.7)}70%{box-shadow:0 0 0 22px rgba(255,77,77,0)}100%{box-shadow:0 0 0 0 rgba(255,77,77,0)}}
+  .status{text-align:center;font-size:14px;color:var(--muted);min-height:18px}
+  #half-uk{border-bottom:1px solid var(--line)}
+  #half-de{border-top:1px solid var(--line)}
+  .bar{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 8px;background:#081f45;flex-wrap:wrap}
+  .bar button{border:1px solid var(--line);background:var(--bg2);color:var(--text);border-radius:999px;
+    padding:7px 10px;font-size:13px;cursor:pointer}
+  .bar button.active{background:var(--accent);color:#06204a;border-color:var(--accent);font-weight:700}
+  .bar .via{font-size:12px;color:var(--muted)}
+  #history{position:fixed;inset:0;background:rgba(4,16,38,.97);display:none;flex-direction:column;z-index:10;
+    padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px)}
+  #history.open{display:flex}
+  #history header{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+  #history header h2{flex:1;margin:0;font-size:20px}
+  #history header button{border:1px solid var(--line);background:var(--bg2);color:#fff;border-radius:10px;padding:8px 12px;font-size:14px}
+  #hlist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+  .item{background:var(--card);border-radius:14px;padding:10px 12px}
+  .item .meta{font-size:12px;color:var(--muted);margin-bottom:4px}
+  .item .src{color:var(--muted);font-size:15px}
+  .item .dst{font-size:18px;font-weight:600;margin-top:4px}
+  .item.de{border-left:4px solid var(--de)} .item.uk{border-left:4px solid var(--uk)}
+  .empty{color:var(--muted);text-align:center;margin-top:40px}
+  #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    background:#000c;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;display:none;z-index:20;max-width:90vw;text-align:center}
+</style>
+</head>
+<body>
+
+<!-- Obere Hälfte: Ukrainisch (für die Person gegenüber, steht auf dem Kopf) -->
+<section class="half" id="half-uk" data-side="uk">
+  <div class="head"><b>🇺🇦 Українська</b><span class="badge" id="state-uk"></span></div>
+  <div class="out" id="out-uk"><span class="hint">Натисніть мікрофон і говоріть українською.</span></div>
+  <div class="own" id="own-uk"></div>
+  <div class="controls">
+    <button class="btn kbd" aria-label="Клавіатура">⌨️</button>
+    <button class="mic" aria-label="Говорити українською">🎤</button>
+    <button class="btn say" aria-label="Повторити">🔊</button>
+  </div>
+</section>
+
+<nav class="bar">
+  <button id="btn-auto" title="Nach jeder Übersetzung automatisch die andere Seite zuhören lassen">🔁 Auto</button>
+  <button id="btn-live" title="Übersetzung schon während des Sprechens (verbraucht mehr Zeichen)">⚡ Live</button>
+  <button id="btn-speak" title="Übersetzung vorlesen">🔈 Vorlesen</button>
+  <button id="btn-flip" title="Obere Hälfte drehen">⇅ Drehen</button>
+  <button id="btn-hist">📜 Verlauf</button>
+  <span class="via" id="via"></span>
+</nav>
+
+<!-- Untere Hälfte: Deutsch -->
+<section class="half" id="half-de" data-side="de">
+  <div class="head"><b>🇩🇪 Deutsch</b><span class="badge" id="state-de"></span></div>
+  <div class="out" id="out-de"><span class="hint">Mikrofon tippen und auf Deutsch sprechen. Die Übersetzung erscheint oben auf Ukrainisch.</span></div>
+  <div class="own" id="own-de"></div>
+  <div class="controls">
+    <button class="btn kbd" aria-label="Tastatur">⌨️</button>
+    <button class="mic" aria-label="Auf Deutsch sprechen">🎤</button>
+    <button class="btn say" aria-label="Wiederholen">🔊</button>
+  </div>
+</section>
+
+<div id="history">
+  <header>
+    <h2>Verlauf</h2>
+    <button id="h-copy">Kopieren</button>
+    <button id="h-clear">Löschen</button>
+    <button id="h-close">✕</button>
+  </header>
+  <div id="hlist"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const L = {
+    de: { rec: "de-DE", tts: "de-DE", name: "Deutsch",
+          listen: "Ich höre zu …", trans: "Übersetze …", idle: "", type: "Text auf Deutsch eingeben:" },
+    uk: { rec: "uk-UA", tts: "uk-UA", name: "Українська",
+          listen: "Слухаю …", trans: "Перекладаю …", idle: "", type: "Введіть текст українською:" }
+  };
+  const other = s => (s === "de" ? "uk" : "de");
+  const $ = id => document.getElementById(id);
+
+  // ---------- Einstellungen (lokal auf dem Gerät) ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("ue_" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("ue_" + k, JSON.stringify(v)); } catch {} }
+  };
+  let autoMode = store.get("auto", true);
+  let speakOn  = store.get("speak", true);
+  let liveOn   = store.get("live", true);
+  let flipped  = store.get("flip", true);
+  let history  = store.get("history", []);
+
+  function toast(msg, ms = 2600) {
+    const t = $("toast"); t.textContent = msg; t.style.display = "block";
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.style.display = "none"), ms);
+  }
+
+  function setOut(side, text, mode = "") {
+    const el = $("out-" + side);
+    el.className = "out" + (mode ? " " + mode : "");
+    el.textContent = text;
+    el.scrollTop = el.scrollHeight;
+  }
+  const setOwn = (side, text) => { $("own-" + side).textContent = text; };
+  const setState = (side, text) => { $("state-" + side).textContent = text || ""; };
+
+  // ---------- Zugangscode ----------
+  function getCode() { return store.get("code", ""); }
+  function askCode(wrong) {
+    const c = prompt((wrong ? "Zugangscode falsch. " : "") + "Bitte Zugangscode eingeben / Код доступу:", "");
+    if (c !== null) store.set("code", c.trim());
+    return c !== null;
+  }
+
+  // ---------- Übersetzen ----------
+  async function translate(text, from, retry = true) {
+    const r = await fetch("/api/translate", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-app-code": getCode() },
+      body: JSON.stringify({ text, source: from })
+    });
+    if (r.status === 401) {
+      if (retry && askCode(true)) return translate(text, from, false);
+      throw new Error("Zugangscode fehlt oder ist falsch.");
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "Server-Fehler " + r.status);
+    if (j.via && j.via !== "none") $("via").textContent = j.via === "DeepL" ? "DeepL" : "Basis-Übersetzer";
+    return j.text || "";
+  }
+
+  // ---------- Vorlesen ----------
+  const synth = window.speechSynthesis;
+  let voices = [];
+  function loadVoices() { if (synth) voices = synth.getVoices(); }
+  if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+  function pickVoice(lang) {
+    if (!voices.length) loadVoices();
+    const p = lang.slice(0, 2).toLowerCase();
+    const list = voices.filter(v => v.lang.replace("_", "-").toLowerCase().startsWith(p));
+    return list.find(v => v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase() && v.localService) ||
+           list.find(v => v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase()) || list[0] || null;
+  }
+  let speaking = false;
+  function speak(text, side) {
+    return new Promise(resolve => {
+      if (!synth || !text) return resolve();
+      let done = false;
+      const finish = () => { if (!done) { done = true; speaking = false; resolve(); } };
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = L[side].tts;
+      const v = pickVoice(L[side].tts);
+      if (v) u.voice = v;
+      else if (side === "uk" && !speak._warned) { speak._warned = true; toast("Keine ukrainische Stimme gefunden – siehe Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen.", 5000); }
+      u.rate = 0.95;
+      u.onend = finish; u.onerror = finish;
+      synth.cancel();
+      speaking = true;
+      synth.speak(u);
+      setTimeout(finish, 5000 + text.length * 160); // Sicherheitsnetz
+    });
+  }
+  // iOS: Sprachausgabe muss einmal durch einen Fingertipp freigeschaltet werden
+  let unlocked = false;
+  document.addEventListener("pointerdown", () => {
+    if (unlocked || !synth) return;
+    unlocked = true;
+    const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u);
+  }, { capture: true });
+
+  // ---------- Spracherkennung ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, active = null, finalText = "", interimText = "", lastError = "";
+  let previewTimer = null, previewSeq = 0, lastPreview = "", stoppedByUser = false;
+
+  function setListening(side) {
+    document.querySelectorAll(".mic").forEach(b => b.classList.remove("on"));
+    ["de", "uk"].forEach(s => setState(s, ""));
+    if (side) {
+      document.querySelector("#half-" + side + " .mic").classList.add("on");
+      setState(side, L[side].listen);
+    }
+  }
+
+  function stopListening(abort) {
+    if (rec) { try { abort ? rec.abort() : rec.stop(); } catch {} }
+  }
+
+  function listen(side) {
+    if (!SR) {
+      toast("Spracherkennung ist hier nicht verfügbar. Bitte die Seite in Safari öffnen – oder die Tastatur ⌨️ nutzen.", 5000);
+      return;
+    }
+    if (synth) synth.cancel();
+    if (rec) { stoppedByUser = true; stopListening(true); }
+    stoppedByUser = false;
+    active = side; finalText = ""; interimText = ""; lastError = ""; lastPreview = "";
+    const r = new SR();
+    rec = r;
+    r.lang = L[side].rec;
+    r.interimResults = true;
+    r.continuous = false;
+    r.maxAlternatives = 1;
+
+    r.onresult = e => {
+      let fin = "", intr = "";
+      for (let i = 0; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) fin += res[0].transcript; else intr += res[0].transcript;
+      }
+      finalText = fin; interimText = intr;
+      const all = (fin + " " + intr).trim();
+      setOwn(side, all);
+      schedulePreview(side, all);
+    };
+    r.onerror = e => { lastError = e.error || ""; };
+    r.onend = () => {
+      if (rec !== r) return;            // alte Erkennung – ignorieren
+      rec = null; active = null;
+      setListening(null);
+      clearTimeout(previewTimer);
+      const text = (finalText + " " + interimText).trim();
+      if (stoppedByUser && !text) return;
+      if (text) { handleText(side, text); return; }
+      if (lastError === "not-allowed" || lastError === "service-not-allowed")
+        toast("Kein Zugriff aufs Mikrofon. Bitte in den iPhone-Einstellungen für Safari erlauben.", 5000);
+      else if (lastError && lastError !== "no-speech" && lastError !== "aborted")
+        toast("Spracherkennung: " + lastError);
+    };
+    try { r.start(); setListening(side); }
+    catch (err) { rec = null; active = null; toast("Mikrofon konnte nicht starten: " + err.message); }
+  }
+
+  // Live-Übersetzung während des Sprechens
+  function schedulePreview(side, text) {
+    clearTimeout(previewTimer);
+    if (!liveOn) return;
+    previewTimer = setTimeout(async () => {
+      if (active !== side || text.length < 4 || text === lastPreview) return;
+      lastPreview = text;
+      const seq = ++previewSeq;
+      try {
+        const t = await translate(text, side);
+        if (seq === previewSeq && active === side && t) setOut(other(side), t, "live");
+      } catch {}
+    }, 700);
+  }
+
+  async function handleText(side, text) {
+    const to = other(side);
+    previewSeq++;                       // laufende Live-Übersetzungen verwerfen
+    setOwn(side, text);
+    setState(to, L[to].trans);
+    if (!$("out-" + to).classList.contains("live")) setOut(to, "…", "wait");
+    try {
+      const t = await translate(text, side);
+      setState(to, "");
+      setOut(to, t);
+      addHistory(side, text, t);
+      if (speakOn) { await speak(t, to); }
+      if (autoMode && !rec) setTimeout(() => { if (!rec && !speaking) listen(to); }, 350);
+    } catch (e) {
+      setState(to, "");
+      setOut(to, "Fehler: " + e.message, "err");
+    }
+  }
+
+  // ---------- Verlauf ----------
+  function addHistory(from, src, dst) {
+    history.push({ from, src, dst, t: Date.now() });
+    if (history.length > 200) history = history.slice(-200);
+    store.set("history", history);
+  }
+  function renderHistory() {
+    const list = $("hlist");
+    list.innerHTML = "";
+    if (!history.length) { list.innerHTML = '<div class="empty">Noch nichts übersetzt.</div>'; return; }
+    history.slice().reverse().forEach(h => {
+      const d = document.createElement("div");
+      d.className = "item " + h.from;
+      const time = new Date(h.t).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      d.innerHTML = '<div class="meta"></div><div class="src"></div><div class="dst"></div>';
+      d.querySelector(".meta").textContent = (h.from === "de" ? "🇩🇪 → 🇺🇦  " : "🇺🇦 → 🇩🇪  ") + time;
+      d.querySelector(".src").textContent = h.src;
+      d.querySelector(".dst").textContent = h.dst;
+      list.appendChild(d);
+    });
+  }
+
+  // ---------- Bedienung ----------
+  ["de", "uk"].forEach(side => {
+    const half = $("half-" + side);
+    half.querySelector(".mic").addEventListener("click", () => {
+      if (active === side && rec) { stopListening(false); return; }  // nochmal tippen = fertig
+      listen(side);
+    });
+    half.querySelector(".kbd").addEventListener("click", () => {
+      if (rec) { stoppedByUser = true; stopListening(true); }
+      const t = prompt(L[side].type, "");
+      if (t && t.trim()) handleText(side, t.trim());
+    });
+    half.querySelector(".say").addEventListener("click", () => {
+      const el = $("out-" + side);
+      if (el.querySelector(".hint") || el.classList.contains("err")) return;
+      speak(el.textContent, side);
+    });
+  });
+
+  function refreshBar() {
+    $("btn-auto").classList.toggle("active", autoMode);
+    $("btn-speak").classList.toggle("active", speakOn);
+    $("btn-live").classList.toggle("active", liveOn);
+    $("btn-flip").classList.toggle("active", flipped);
+    $("half-uk").classList.toggle("flipped", flipped);
+  }
+  $("btn-auto").onclick = () => {
+    autoMode = !autoMode; store.set("auto", autoMode); refreshBar();
+    toast(autoMode ? "Auto an: Nach jeder Übersetzung hört die andere Seite zu." : "Auto aus.");
+  };
+  $("btn-live").onclick = () => {
+    liveOn = !liveOn; store.set("live", liveOn); refreshBar();
+    toast(liveOn ? "Live an: Übersetzung schon beim Sprechen." : "Live aus: Übersetzung erst nach dem Satz (spart Zeichen).");
+  };
+  $("btn-speak").onclick = () => {
+    speakOn = !speakOn; store.set("speak", speakOn); refreshBar();
+    if (!speakOn && synth) synth.cancel();
+  };
+  $("btn-flip").onclick = () => { flipped = !flipped; store.set("flip", flipped); refreshBar(); };
+  $("btn-hist").onclick = () => { renderHistory(); $("history").classList.add("open"); };
+  $("h-close").onclick = () => $("history").classList.remove("open");
+  $("h-clear").onclick = () => {
+    if (confirm("Verlauf wirklich löschen?")) { history = []; store.set("history", history); renderHistory(); }
+  };
+  $("h-copy").onclick = async () => {
+    const txt = history.map(h => (h.from === "de" ? "DE: " : "UA: ") + h.src + "\n→ " + h.dst).join("\n\n");
+    try { await navigator.clipboard.writeText(txt); toast("Verlauf kopiert."); }
+    catch { toast("Kopieren nicht möglich."); }
+  };
+
+  refreshBar();
+  if (!SR) toast("Spracherkennung hier nicht verfügbar – bitte in Safari öffnen. Tastatur ⌨️ geht immer.", 6000);
+  if (!getCode()) setTimeout(() => askCode(false), 400);
+})();
+</script>
+</body>
+</html>

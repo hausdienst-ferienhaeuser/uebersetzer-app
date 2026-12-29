@@ -52,6 +52,10 @@
     padding:7px 10px;font-size:13px;cursor:pointer}
   .bar button.active{background:var(--accent);color:#06204a;border-color:var(--accent);font-weight:700}
   .bar .via{font-size:12px;color:var(--muted)}
+  .bar button[hidden]{display:none}
+  .bar button.automic{background:#22c55e;border-color:#22c55e;color:#04210f;font-weight:700;font-size:15px;padding:9px 16px}
+  .bar button.automic.on{background:#ff4d4d;border-color:#ff4d4d;color:#fff;animation:pulse 1.1s infinite}
+  .bar button.automic.busy{opacity:.6}
   #history{position:fixed;inset:0;background:rgba(4,16,38,.97);display:none;flex-direction:column;z-index:10;
     padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px)}
   #history.open{display:flex}
@@ -84,6 +88,7 @@
 </section>
 
 <nav class="bar">
+  <button id="btn-automic" class="automic" hidden title="Einfach sprechen – Deutsch oder Ukrainisch wird automatisch erkannt">🎙 Sprechen · Говоріть</button>
   <button id="btn-auto" title="Nach jeder Übersetzung automatisch die andere Seite zuhören lassen">🔁 Auto</button>
   <button id="btn-live" title="Übersetzung schon während des Sprechens (verbraucht mehr Zeichen)">⚡ Live</button>
   <button id="btn-speak" title="Übersetzung vorlesen">🔈 Vorlesen</button>
@@ -179,48 +184,70 @@
   }
 
   // ---------- Vorlesen ----------
+  // iOS-Besonderheiten: Sprachausgabe muss durch einen Fingertipp freigeschaltet werden,
+  // speak() direkt nach cancel() wird verschluckt, und solange das Mikrofon offen ist,
+  // kommt der Ton leise oder gar nicht.
   const synth = window.speechSynthesis;
   let voices = [];
   function loadVoices() { if (synth) voices = synth.getVoices(); }
   if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+  const norm = l => (l || "").replace("_", "-").toLowerCase();
   function pickVoice(lang) {
     if (!voices.length) loadVoices();
     const p = lang.slice(0, 2).toLowerCase();
-    const list = voices.filter(v => v.lang.replace("_", "-").toLowerCase().startsWith(p));
-    return list.find(v => v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase() && v.localService) ||
-           list.find(v => v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase()) || list[0] || null;
+    const list = voices.filter(v => norm(v.lang).startsWith(p));
+    return list.find(v => norm(v.lang) === lang.toLowerCase() && v.localService) ||
+           list.find(v => norm(v.lang) === lang.toLowerCase()) || list[0] || null;
   }
-  let speaking = false;
-  function speak(text, side) {
-    return new Promise(resolve => {
-      if (!synth || !text) return resolve();
-      let done = false;
+  let speaking = false, ttsUnlocked = false, ttsErrShown = false;
+  function unlockTTS() {
+    if (!synth) return;
+    try {
+      synth.resume();
+      if (!ttsUnlocked) { const u = new SpeechSynthesisUtterance(""); u.volume = 0; synth.speak(u); ttsUnlocked = true; }
+    } catch {}
+  }
+  ["touchend", "click"].forEach(ev => document.addEventListener(ev, unlockTTS, { capture: true, passive: true }));
+
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function speak(text, side) {
+    if (!synth || !text) return;
+    if (synth.speaking || synth.pending) { synth.cancel(); await wait(150); }
+    await new Promise(resolve => {
+      let done = false, started = false;
       const finish = () => { if (!done) { done = true; speaking = false; resolve(); } };
       const u = new SpeechSynthesisUtterance(text);
       u.lang = L[side].tts;
       const v = pickVoice(L[side].tts);
       if (v) u.voice = v;
-      else if (side === "uk" && !speak._warned) { speak._warned = true; toast("Keine ukrainische Stimme gefunden – siehe Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen.", 5000); }
-      u.rate = 0.95;
-      u.onend = finish; u.onerror = finish;
-      synth.cancel();
+      else if (side === "uk" && !speak._warned) { speak._warned = true; toast("Keine ukrainische Stimme gefunden – Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen › Ukrainisch laden.", 6000); }
+      u.rate = 0.95; u.volume = 1;
+      u.onstart = () => { started = true; };
+      u.onend = finish;
+      u.onerror = e => {
+        if (!ttsErrShown && e.error && e.error !== "interrupted" && e.error !== "canceled") {
+          ttsErrShown = true;
+          toast(e.error === "not-allowed" ? "Vorlesen blockiert – einmal auf 🔊 tippen." : "Vorlesen: " + e.error, 5000);
+        }
+        finish();
+      };
       speaking = true;
-      synth.speak(u);
-      setTimeout(finish, 5000 + text.length * 160); // Sicherheitsnetz
+      try { synth.resume(); synth.speak(u); } catch { finish(); }
+      // Startet die Ausgabe nicht, ist sie von iOS blockiert
+      setTimeout(() => {
+        if (!started && !done) {
+          if (!ttsErrShown) { ttsErrShown = true; toast("Kein Ton? Einmal auf 🔊 tippen, Lautlos-Schalter und Lautstärke prüfen.", 5000); }
+          synth.cancel(); finish();
+        }
+      }, 2500);
+      setTimeout(finish, 6000 + text.length * 160); // Sicherheitsnetz
     });
   }
-  // iOS: Sprachausgabe muss einmal durch einen Fingertipp freigeschaltet werden
-  let unlocked = false;
-  document.addEventListener("pointerdown", () => {
-    if (unlocked || !synth) return;
-    unlocked = true;
-    const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u);
-  }, { capture: true });
 
   // ---------- Spracherkennung ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let rec = null, active = null, finalText = "", interimText = "", lastError = "";
-  let previewTimer = null, previewSeq = 0, lastPreview = "", stoppedByUser = false;
+  let previewTimer = null, previewSeq = 0, lastPreview = "", stoppedByUser = false, loopOff = false;
 
   function setListening(side) {
     document.querySelectorAll(".mic").forEach(b => b.classList.remove("on"));
@@ -295,24 +322,143 @@
     }, 700);
   }
 
-  async function handleText(side, text) {
+  async function handleText(side, text, ready, fromAuto) {
     const to = other(side);
     previewSeq++;                       // laufende Live-Übersetzungen verwerfen
     setOwn(side, text);
     setState(to, L[to].trans);
     if (!$("out-" + to).classList.contains("live")) setOut(to, "…", "wait");
     try {
-      const t = await translate(text, side);
+      const t = ready != null ? ready : await translate(text, side);
       setState(to, "");
       setOut(to, t);
       addHistory(side, text, t);
+      await wait(400);                  // iOS: Mikrofon erst ganz freigeben, sonst kein Ton
       if (speakOn) { await speak(t, to); }
-      if (autoMode && !rec) setTimeout(() => { if (!rec && !speaking) listen(to); }, 350);
+      if (fromAuto) { if (autoMode && autoWanted) setTimeout(() => { if (autoWanted && !recording) recordAuto(); }, 300); }
+      else if (autoMode && !loopOff && !rec) setTimeout(() => { if (!rec && !speaking && !loopOff) listen(to); }, 350);
     } catch (e) {
       setState(to, "");
       setOut(to, "Fehler: " + e.message, "err");
     }
   }
+
+  // ---------- Automatische Spracherkennung (OpenAI) ----------
+  // Nimmt auf, bis eine Sprechpause kommt, und schickt die Aufnahme an /api/transcribe.
+  // Der Server erkennt Deutsch oder Ukrainisch und liefert Text + Übersetzung zurück.
+  let recording = false, autoWanted = false, autoStream = null, audioCtx = null;
+  const autoBtn = $("btn-automic");
+
+  function setAutoBtn(state) {
+    autoBtn.classList.toggle("on", state === "rec");
+    autoBtn.classList.toggle("busy", state === "busy");
+    autoBtn.textContent = state === "rec" ? "⏹ Ich höre zu · Слухаю" : state === "busy" ? "⏳ Übersetze · Перекладаю" : "🎙 Sprechen · Говоріть";
+  }
+  function pickMime() {
+    if (!window.MediaRecorder) return null;
+    for (const m of ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"]) {
+      try { if (MediaRecorder.isTypeSupported(m)) return m; } catch {}
+    }
+    return "";
+  }
+  function releaseMic() {
+    if (autoStream) { autoStream.getTracks().forEach(t => t.stop()); autoStream = null; }
+  }
+
+  async function recordAuto() {
+    if (recording) return;
+    const mime = pickMime();
+    if (mime === null || !navigator.mediaDevices) { toast("Aufnahme wird hier nicht unterstützt."); return; }
+    if (rec) { stoppedByUser = true; stopListening(true); }
+    if (synth) synth.cancel();
+    try {
+      autoStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      autoWanted = false; setAutoBtn("idle");
+      toast("Kein Zugriff aufs Mikrofon. Bitte in den Einstellungen erlauben.", 5000); return;
+    }
+    recording = true; setAutoBtn("rec");
+    ["de", "uk"].forEach(s => setState(s, L[s].listen));
+
+    // Pegelmessung für die Sprechpausen-Erkennung
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    try { await audioCtx.resume(); } catch {}
+    const src = audioCtx.createMediaStreamSource(autoStream);
+    const an = audioCtx.createAnalyser(); an.fftSize = 1024; src.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const level = () => { an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; return Math.sqrt(s / buf.length); };
+
+    const chunks = [];
+    const mr = mime ? new MediaRecorder(autoStream, { mimeType: mime }) : new MediaRecorder(autoStream);
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => (mr.onstop = r));
+    mr.start(250);
+
+    const t0 = Date.now();
+    let noise = 0, nSamples = 0, spoke = false, speechMs = 0, lastLoud = 0;
+    await new Promise(resolve => {
+      const iv = setInterval(() => {
+        const now = Date.now(), lv = level();
+        if (now - t0 < 350) { noise += lv; nSamples++; return; }      // Grundrauschen messen
+        const thr = Math.max(0.015, (noise / Math.max(1, nSamples)) * 2.5);
+        if (lv > thr) { speechMs += 50; lastLoud = now; if (speechMs >= 200) spoke = true; }
+        const silentFor = now - (lastLoud || t0);
+        if (!autoWanted ||
+            (spoke && silentFor > 1100) ||                 // Satz zu Ende
+            (!spoke && now - t0 > 12000) ||                // niemand spricht
+            now - t0 > 30000) {                            // Höchstdauer
+          clearInterval(iv); resolve();
+        }
+      }, 50);
+    });
+    try { mr.stop(); } catch {}
+    await stopped;
+    try { src.disconnect(); } catch {}
+    releaseMic();                     // Mikrofon zu → Ton wieder über den Lautsprecher
+    recording = false;
+    ["de", "uk"].forEach(s => setState(s, ""));
+
+    if (!spoke || !chunks.length) { autoWanted = false; setAutoBtn("idle"); return; }
+    setAutoBtn("busy");
+    const blob = new Blob(chunks, { type: (mime || "audio/webm").split(";")[0] });
+    try {
+      const j = await transcribe(blob);
+      setAutoBtn(autoWanted && autoMode ? "busy" : "idle");
+      if (!j.text) { if (autoWanted && autoMode) recordAuto(); else { autoWanted = false; setAutoBtn("idle"); } return; }
+      await handleText(j.lang === "uk" ? "uk" : "de", j.text, j.translation, true);
+      if (!(autoWanted && autoMode)) { autoWanted = false; setAutoBtn("idle"); }
+    } catch (e) {
+      autoWanted = false; setAutoBtn("idle");
+      setOut("de", "Fehler: " + e.message, "err");
+    }
+  }
+
+  async function transcribe(blob, retry = true) {
+    const r = await fetch("/api/transcribe", {
+      method: "POST",
+      headers: { "content-type": blob.type || "audio/webm", "x-app-code": getCode() },
+      body: blob
+    });
+    if (r.status === 401) {
+      if (retry && askCode(true)) return transcribe(blob, false);
+      throw new Error("Zugangscode fehlt oder ist falsch.");
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "Server-Fehler " + r.status);
+    if (j.via) $("via").textContent = j.via;
+    return j;
+  }
+
+  autoBtn.addEventListener("click", () => {
+    unlockTTS();
+    if (recording || autoWanted) { autoWanted = false; return; }   // nochmal tippen = Stopp
+    autoWanted = true; recordAuto();
+  });
+
+  // Ist auf dem Server ein OpenAI-Schlüssel hinterlegt, Automatik-Knopf zeigen
+  fetch("/api/translate").then(r => r.json()).then(j => {
+    if (j.openai && pickMime() !== null) autoBtn.hidden = false;
+  }).catch(() => {});
 
   // ---------- Verlauf ----------
   function addHistory(from, src, dst) {
@@ -340,7 +486,10 @@
   ["de", "uk"].forEach(side => {
     const half = $("half-" + side);
     half.querySelector(".mic").addEventListener("click", () => {
-      if (active === side && rec) { stopListening(false); return; }  // nochmal tippen = fertig
+      unlockTTS();
+      if (autoWanted || recording) { autoWanted = false; }
+      if (active === side && rec) { loopOff = true; stopListening(false); return; }  // nochmal tippen = fertig, keine Wiederholung
+      loopOff = false;
       listen(side);
     });
     half.querySelector(".kbd").addEventListener("click", () => {
@@ -364,6 +513,7 @@
   }
   $("btn-auto").onclick = () => {
     autoMode = !autoMode; store.set("auto", autoMode); refreshBar();
+    if (!autoMode) { loopOff = true; autoWanted = false; if (rec) { stoppedByUser = true; stopListening(true); } }
     toast(autoMode ? "Auto an: Nach jeder Übersetzung hört die andere Seite zu." : "Auto aus.");
   };
   $("btn-live").onclick = () => {

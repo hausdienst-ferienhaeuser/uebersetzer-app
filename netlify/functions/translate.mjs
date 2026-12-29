@@ -10,11 +10,12 @@ export default async (req) => {
   let body;
   try { body = await req.json(); } catch { return json({ error: "Ungültige Anfrage" }, 400); }
   const text = String(body.text ?? "").trim().slice(0, 2000);
-  const source = body.source === "uk" ? "uk" : "de";
+  const source = ["de", "uk", "en"].includes(body.source) ? body.source : "de";
+  const target = ["de", "uk", "en"].includes(body.target) ? body.target : (source === "de" ? "uk" : "de");
   if (!text) return json({ text: "", via: "none" });
 
   try {
-    return json(await translateText(text, source));
+    return json(await translateText(text, source, target));
   } catch (e) {
     return json({ error: "Übersetzung nicht möglich: " + e.message }, 502);
   }

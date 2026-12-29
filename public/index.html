@@ -77,22 +77,23 @@
 
 <!-- Obere Hälfte: Ukrainisch (für die Person gegenüber, steht auf dem Kopf) -->
 <section class="half" id="half-uk" data-side="uk">
-  <div class="head"><b>🇺🇦 Українська</b><span class="badge" id="state-uk"></span></div>
-  <div class="out" id="out-uk"><span class="hint">Натисніть мікрофон і говоріть українською.</span></div>
+  <div class="head"><b id="fx-title">🇺🇦 Українська</b><span class="badge" id="state-uk"></span></div>
+  <div class="out" id="out-uk"><span class="hint" id="fx-hint">Натисніть мікрофон і говоріть українською.</span></div>
   <div class="own" id="own-uk"></div>
   <div class="controls">
-    <button class="btn kbd" aria-label="Клавіатура">⌨️</button>
-    <button class="mic" aria-label="Говорити українською">🎤</button>
-    <button class="btn say" aria-label="Повторити">🔊</button>
+    <button class="btn kbd" aria-label="Tastatur">⌨️</button>
+    <button class="mic" aria-label="Mikrofon">🎤</button>
+    <button class="btn say" aria-label="Vorlesen">🔊</button>
   </div>
 </section>
 
 <nav class="bar">
-  <button id="btn-automic" class="automic" hidden title="Einfach sprechen – Deutsch oder Ukrainisch wird automatisch erkannt">🎙 Sprechen · Говоріть</button>
+  <button id="btn-automic" class="automic" hidden title="Einfach sprechen – die Sprache wird automatisch erkannt">🎙 Sprechen · Говоріть</button>
   <button id="btn-auto" title="Nach jeder Übersetzung automatisch die andere Seite zuhören lassen">🔁 Auto</button>
   <button id="btn-live" title="Übersetzung schon während des Sprechens (verbraucht mehr Zeichen)">⚡ Live</button>
   <button id="btn-speak" title="Übersetzung vorlesen">🔈 Vorlesen</button>
   <button id="btn-flip" title="Obere Hälfte drehen">⇅ Drehen</button>
+  <button id="btn-lang" title="Sprache wechseln: Deutsch ⇄ Ukrainisch / Englisch">🌐 UA</button>
   <button id="btn-hist">📜 Verlauf</button>
   <span class="via" id="via"></span>
 </nav>
@@ -100,7 +101,7 @@
 <!-- Untere Hälfte: Deutsch -->
 <section class="half" id="half-de" data-side="de">
   <div class="head"><b>🇩🇪 Deutsch</b><span class="badge" id="state-de"></span></div>
-  <div class="out" id="out-de"><span class="hint">Mikrofon tippen und auf Deutsch sprechen. Die Übersetzung erscheint oben auf Ukrainisch.</span></div>
+  <div class="out" id="out-de"><span class="hint" id="de-hint">Mikrofon tippen und auf Deutsch sprechen. Die Übersetzung erscheint oben auf Ukrainisch.</span></div>
   <div class="own" id="own-de"></div>
   <div class="controls">
     <button class="btn kbd" aria-label="Tastatur">⌨️</button>
@@ -124,12 +125,23 @@
 (() => {
   "use strict";
 
+  // Die obere Hälfte heißt intern immer "uk" (= Fremdsprache). Welche Sprache das ist,
+  // steht in FX: "uk" (Ukrainisch) oder "en" (Englisch).
+  const FOREIGN = {
+    uk: { code: "uk", rec: "uk-UA", tts: "uk-UA", flag: "🇺🇦", short: "UA", name: "Українська", deName: "Ukrainisch",
+          listen: "Слухаю …", trans: "Перекладаю …", type: "Введіть текст українською:",
+          hint: "Натисніть мікрофон і говоріть українською.", speak: "Говоріть", done: "Готово", wait: "Перекладаю" },
+    en: { code: "en", rec: "en-GB", tts: "en-GB", flag: "🇬🇧", short: "EN", name: "English", deName: "Englisch",
+          listen: "Listening …", trans: "Translating …", type: "Type in English:",
+          hint: "Tap the microphone and speak English.", speak: "Speak", done: "Done", wait: "Translating" }
+  };
   const L = {
     de: { rec: "de-DE", tts: "de-DE", name: "Deutsch",
           listen: "Ich höre zu …", trans: "Übersetze …", idle: "", type: "Text auf Deutsch eingeben:" },
-    uk: { rec: "uk-UA", tts: "uk-UA", name: "Українська",
-          listen: "Слухаю …", trans: "Перекладаю …", idle: "", type: "Введіть текст українською:" }
+    uk: null
   };
+  let FX = "uk";
+  const apiLang = side => (side === "de" ? "de" : FX);
   const other = s => (s === "de" ? "uk" : "de");
   const $ = id => document.getElementById(id);
 
@@ -171,7 +183,7 @@
     const r = await fetch("/api/translate", {
       method: "POST",
       headers: { "content-type": "application/json", "x-app-code": getCode() },
-      body: JSON.stringify({ text, source: from })
+      body: JSON.stringify({ text, source: apiLang(from), target: apiLang(other(from)) })
     });
     if (r.status === 401) {
       if (retry && askCode(true)) return translate(text, from, false);
@@ -220,7 +232,7 @@
       u.lang = L[side].tts;
       const v = pickVoice(L[side].tts);
       if (v) u.voice = v;
-      else if (side === "uk" && !speak._warned) { speak._warned = true; toast("Keine ukrainische Stimme gefunden – Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen › Ukrainisch laden.", 6000); }
+      else if (side === "uk" && !speak._warned) { speak._warned = true; toast("Keine Stimme für " + L.uk.deName + " gefunden – Einstellungen › Bedienungshilfen › Gesprochene Inhalte › Stimmen › " + L.uk.deName + " laden.", 6000); }
       u.rate = 0.95; u.volume = 1;
       u.onstart = () => { started = true; };
       u.onend = finish;
@@ -352,7 +364,7 @@
   function setAutoBtn(state) {
     autoBtn.classList.toggle("on", state === "rec");
     autoBtn.classList.toggle("busy", state === "busy");
-    autoBtn.textContent = state === "rec" ? "⏹ Ich höre zu · Слухаю" : state === "busy" ? "⏳ Übersetze · Перекладаю" : "🎙 Sprechen · Говоріть";
+    autoBtn.textContent = state === "rec" ? "⏹ Ich höre zu · " + L.uk.listen.replace(" …", "") : state === "busy" ? "⏳ Übersetze · " + L.uk.wait : "🎙 Sprechen · " + L.uk.speak;
   }
   function pickMime() {
     if (!window.MediaRecorder) return null;
@@ -402,12 +414,12 @@
 
     const t0 = Date.now();
     let noise = 0, nSamples = 0, spoke = false, speechMs = 0, lastLoud = 0, maxLv = 0;
-    if (vadBroken) autoBtn.textContent = "⏹ Fertig: tippen · Готово";
+    if (vadBroken) autoBtn.textContent = "⏹ Fertig: tippen · " + L.uk.done;
     await new Promise(resolve => {
       const iv = setInterval(() => {
         const now = Date.now(), lv = vadBroken ? 0 : level();
         maxLv = Math.max(maxLv, lv);
-        if (!vadBroken && now - t0 > 1500 && maxLv < 0.002) { vadBroken = true; autoBtn.textContent = "⏹ Fertig: tippen · Готово"; }
+        if (!vadBroken && now - t0 > 1500 && maxLv < 0.002) { vadBroken = true; autoBtn.textContent = "⏹ Fertig: tippen · " + L.uk.done; }
         let stop = manualStop || now - t0 > 30000;
         if (!vadBroken && now - t0 >= 350) {
           const thr = Math.max(0.015, (noise / Math.max(1, nSamples)) * 2.5);
@@ -434,7 +446,7 @@
       const j = await transcribe(blob);
       setAutoBtn(autoWanted && autoMode ? "busy" : "idle");
       if (!j.text) { if (autoWanted && autoMode) recordAuto(); else { autoWanted = false; setAutoBtn("idle"); toast("Nichts verstanden – bitte nochmal."); } return; }
-      await handleText(j.lang === "uk" ? "uk" : "de", j.text, j.translation, true);
+      await handleText(j.lang === "de" ? "de" : "uk", j.text, j.translation, true);
       if (!(autoWanted && autoMode)) { autoWanted = false; setAutoBtn("idle"); }
     } catch (e) {
       autoWanted = false; setAutoBtn("idle");
@@ -445,7 +457,7 @@
   async function transcribe(blob, retry = true) {
     const r = await fetch("/api/transcribe", {
       method: "POST",
-      headers: { "content-type": blob.type || "audio/webm", "x-app-code": getCode() },
+      headers: { "content-type": blob.type || "audio/webm", "x-app-code": getCode(), "x-pair": FX },
       body: blob
     });
     if (r.status === 401) {
@@ -476,7 +488,7 @@
 
   // ---------- Verlauf ----------
   function addHistory(from, src, dst) {
-    history.push({ from, src, dst, t: Date.now() });
+    history.push({ from, fx: FX, src, dst, t: Date.now() });
     if (history.length > 200) history = history.slice(-200);
     store.set("history", history);
   }
@@ -489,7 +501,8 @@
       d.className = "item " + h.from;
       const time = new Date(h.t).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       d.innerHTML = '<div class="meta"></div><div class="src"></div><div class="dst"></div>';
-      d.querySelector(".meta").textContent = (h.from === "de" ? "🇩🇪 → 🇺🇦  " : "🇺🇦 → 🇩🇪  ") + time;
+      const ff = (FOREIGN[h.fx] || FOREIGN.uk).flag;
+      d.querySelector(".meta").textContent = (h.from === "de" ? "🇩🇪 → " + ff + "  " : ff + " → 🇩🇪  ") + time;
       d.querySelector(".src").textContent = h.src;
       d.querySelector(".dst").textContent = h.dst;
       list.appendChild(d);
@@ -545,10 +558,31 @@
     if (confirm("Verlauf wirklich löschen?")) { history = []; store.set("history", history); renderHistory(); }
   };
   $("h-copy").onclick = async () => {
-    const txt = history.map(h => (h.from === "de" ? "DE: " : "UA: ") + h.src + "\n→ " + h.dst).join("\n\n");
+    const txt = history.map(h => (h.from === "de" ? "DE: " : (FOREIGN[h.fx] || FOREIGN.uk).short + ": ") + h.src + "\n→ " + h.dst).join("\n\n");
     try { await navigator.clipboard.writeText(txt); toast("Verlauf kopiert."); }
     catch { toast("Kopieren nicht möglich."); }
   };
+
+  function applyLang(fx) {
+    FX = FOREIGN[fx] ? fx : "uk";
+    L.uk = FOREIGN[FX];
+    store.set("fx", FX);
+    $("fx-title").textContent = L.uk.flag + " " + L.uk.name;
+    $("btn-lang").textContent = "🌐 " + L.uk.short;
+    document.documentElement.dataset.fx = FX;
+    const hint = $("fx-hint"); if (hint) hint.textContent = L.uk.hint;
+    const dh = $("de-hint"); if (dh) dh.textContent = "Mikrofon tippen und auf Deutsch sprechen. Die Übersetzung erscheint oben auf " + L.uk.deName + ".";
+    speak._warned = false;
+    if (!recording) setAutoBtn("idle");
+  }
+  $("btn-lang").onclick = () => {
+    if (rec) { stoppedByUser = true; stopListening(true); }
+    autoWanted = false; manualStop = true;
+    applyLang(FX === "uk" ? "en" : "uk");
+    ["de", "uk"].forEach(s => { setOut(s, ""); setOwn(s, ""); });
+    toast("Deutsch ⇄ " + L.uk.deName);
+  };
+  applyLang(store.get("fx", "uk"));
 
   refreshBar();
   if (!SR) toast("Spracherkennung hier nicht verfügbar – bitte in Safari öffnen. Tastatur ⌨️ geht immer.", 6000);

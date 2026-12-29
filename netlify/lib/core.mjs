@@ -19,14 +19,15 @@ async function viaDeepL(text, source, target, key) {
   const r = await fetch(`${host}/v2/translate`, {
     method: "POST",
     headers: { Authorization: `DeepL-Auth-Key ${key.trim()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ text: [text], source_lang: source.toUpperCase(), target_lang: target.toUpperCase() }),
+    body: JSON.stringify({ text: [text], source_lang: source.toUpperCase(), target_lang: target === "en" ? "EN-GB" : target.toUpperCase() }),
   });
   if (!r.ok) throw new Error(`DeepL ${r.status}`);
   const j = await r.json();
   return j.translations?.[0]?.text ?? "";
 }
 
-const NAMES = { de: "German", uk: "Ukrainian" };
+const NAMES = { de: "German", uk: "Ukrainian", en: "English" };
+export const LANGS = ["de", "uk", "en"];
 
 async function viaOpenAI(text, source, target, key) {
   const model = process.env.OPENAI_TEXT_MODEL || "gpt-5.4-mini";
@@ -39,7 +40,7 @@ async function viaOpenAI(text, source, target, key) {
         {
           role: "system",
           content:
-            `You are an interpreter between a German-speaking employer and a Ukrainian-speaking employee (cleaning and house work in holiday homes). ` +
+            `You are an interpreter in everyday conversations (for example with staff or guests of holiday homes). ` +
             `Translate the user's text from ${NAMES[source]} to ${NAMES[target]}. Keep it natural and spoken, keep the meaning exact. ` +
             `Output only the translation, nothing else.`,
         },
@@ -79,8 +80,9 @@ async function viaMyMemory(text, source, target) {
 }
 
 // Liefert { text, via }
-export async function translateText(text, source) {
-  const target = source === "de" ? "uk" : "de";
+export async function translateText(text, source, target) {
+  if (!LANGS.includes(source)) source = "de";
+  if (!LANGS.includes(target) || target === source) target = source === "de" ? "uk" : "de";
   const deepl = process.env.DEEPL_KEY;
   if (deepl) {
     try { return { text: await viaDeepL(text, source, target, deepl), via: "DeepL" }; }
@@ -94,5 +96,18 @@ export async function translateText(text, source) {
   return { text: await viaMyMemory(text, source, target), via: "Basis" };
 }
 
-// Ukrainisch erkennt man sicher an kyrillischen Buchstaben
-export const detectLang = text => (/[\u0400-\u04FF]/.test(text) ? "uk" : "de");
+// Erkennt, ob ein Text Deutsch oder die Fremdsprache (uk/en) ist.
+// Ukrainisch sicher an kyrillischen Buchstaben; Englisch über die Angabe der Spracherkennung,
+// sonst über typische Wörter.
+const DE_WORDS = /\b(der|die|das|und|ist|nicht|ich|du|wir|sie|ein|eine|mit|auf|für|bitte|heute|noch|auch|habe|hast|wie|was|wo|kannst|danke|guten|morgen|hallo)\b/gi;
+const EN_WORDS = /\b(the|and|is|are|not|you|we|they|a|an|with|on|for|please|today|still|also|have|how|what|where|can|thank|thanks|good|morning|hello|this|that)\b/gi;
+export function detectLang(text, pair = "uk", reported = []) {
+  if (pair === "uk") return /[\u0400-\u04FF]/.test(text) ? "uk" : "de";
+  const codes = (Array.isArray(reported) ? reported : [reported])
+    .map(x => String(typeof x === "string" ? x : x?.language || x?.code || x?.lang || "").toLowerCase().slice(0, 2));
+  if (codes.includes("en") && !codes.includes("de")) return "en";
+  if (codes.includes("de") && !codes.includes("en")) return "de";
+  if (/[äöüß]/i.test(text)) return "de";
+  const de = (text.match(DE_WORDS) || []).length, en = (text.match(EN_WORDS) || []).length;
+  return en > de ? "en" : "de";
+}

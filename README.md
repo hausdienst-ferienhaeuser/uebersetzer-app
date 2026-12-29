@@ -1,6 +1,6 @@
 # Übersetzer DE ⇄ UA
 
-Web-App für Gespräche Deutsch ↔ Ukrainisch mit Spracheingabe, Live-Übersetzung und Vorlesen.
+Web-App für Gespräche Deutsch ↔ Ukrainisch oder Deutsch ↔ Englisch (umschaltbar mit 🌐) mit Spracheingabe, automatischer Spracherkennung, Live-Übersetzung und Vorlesen.
 
 ## Inhalt
 - `public/` – die App (index.html, Icons, Manifest)

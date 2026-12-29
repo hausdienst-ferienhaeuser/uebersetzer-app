@@ -346,7 +346,7 @@
   // ---------- Automatische Spracherkennung (OpenAI) ----------
   // Nimmt auf, bis eine Sprechpause kommt, und schickt die Aufnahme an /api/transcribe.
   // Der Server erkennt Deutsch oder Ukrainisch und liefert Text + Übersetzung zurück.
-  let recording = false, autoWanted = false, autoStream = null, audioCtx = null;
+  let recording = false, autoWanted = false, autoStream = null, audioCtx = null, manualStop = false;
   const autoBtn = $("btn-automic");
 
   function setAutoBtn(state) {
@@ -381,12 +381,18 @@
     ["de", "uk"].forEach(s => setState(s, L[s].listen));
 
     // Pegelmessung für die Sprechpausen-Erkennung
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    try { await audioCtx.resume(); } catch {}
-    const src = audioCtx.createMediaStreamSource(autoStream);
-    const an = audioCtx.createAnalyser(); an.fftSize = 1024; src.connect(an);
-    const buf = new Float32Array(an.fftSize);
-    const level = () => { an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; return Math.sqrt(s / buf.length); };
+    // iOS hängt den Audio-Kontext nach Vorlesen/Mikrofonwechsel gern auf "interrupted".
+    // Dann misst er nur Nullen – in dem Fall wird ohne Pausenerkennung aufgenommen
+    // und der Knopf beendet die Aufnahme.
+    manualStop = false;
+    if (!audioCtx || audioCtx.state === "closed") { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} }
+    try { await Promise.race([audioCtx.resume(), wait(400)]); } catch {}
+    let vadBroken = !audioCtx || audioCtx.state !== "running";
+    let src = null, an = null;
+    try { src = audioCtx.createMediaStreamSource(autoStream); an = audioCtx.createAnalyser(); an.fftSize = 1024; src.connect(an); }
+    catch { vadBroken = true; }
+    const buf = new Float32Array(1024);
+    const level = () => { if (!an) return 0; an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; return Math.sqrt(s / buf.length); };
 
     const chunks = [];
     const mr = mime ? new MediaRecorder(autoStream, { mimeType: mime }) : new MediaRecorder(autoStream);
@@ -395,36 +401,39 @@
     mr.start(250);
 
     const t0 = Date.now();
-    let noise = 0, nSamples = 0, spoke = false, speechMs = 0, lastLoud = 0;
+    let noise = 0, nSamples = 0, spoke = false, speechMs = 0, lastLoud = 0, maxLv = 0;
+    if (vadBroken) autoBtn.textContent = "⏹ Fertig: tippen · Готово";
     await new Promise(resolve => {
       const iv = setInterval(() => {
-        const now = Date.now(), lv = level();
-        if (now - t0 < 350) { noise += lv; nSamples++; return; }      // Grundrauschen messen
-        const thr = Math.max(0.015, (noise / Math.max(1, nSamples)) * 2.5);
-        if (lv > thr) { speechMs += 50; lastLoud = now; if (speechMs >= 200) spoke = true; }
-        const silentFor = now - (lastLoud || t0);
-        if (!autoWanted ||
-            (spoke && silentFor > 1100) ||                 // Satz zu Ende
-            (!spoke && now - t0 > 12000) ||                // niemand spricht
-            now - t0 > 30000) {                            // Höchstdauer
-          clearInterval(iv); resolve();
-        }
+        const now = Date.now(), lv = vadBroken ? 0 : level();
+        maxLv = Math.max(maxLv, lv);
+        if (!vadBroken && now - t0 > 1500 && maxLv < 0.002) { vadBroken = true; autoBtn.textContent = "⏹ Fertig: tippen · Готово"; }
+        let stop = manualStop || now - t0 > 30000;
+        if (!vadBroken && now - t0 >= 350) {
+          const thr = Math.max(0.015, (noise / Math.max(1, nSamples)) * 2.5);
+          if (lv > thr) { speechMs += 50; lastLoud = now; if (speechMs >= 200) spoke = true; }
+          if (spoke && now - lastLoud > 1100) stop = true;            // Satz zu Ende
+          if (!spoke && now - t0 > 12000) stop = true;                // niemand spricht
+        } else if (!vadBroken) { noise += lv; nSamples++; }           // Grundrauschen messen
+        if (stop) { clearInterval(iv); resolve(); }
       }, 50);
     });
+    const duration = Date.now() - t0;
+    if ((manualStop || vadBroken) && duration > 700) spoke = true;   // von Hand beendet: Aufnahme immer auswerten
     try { mr.stop(); } catch {}
     await stopped;
-    try { src.disconnect(); } catch {}
+    try { src && src.disconnect(); } catch {}
     releaseMic();                     // Mikrofon zu → Ton wieder über den Lautsprecher
     recording = false;
     ["de", "uk"].forEach(s => setState(s, ""));
 
-    if (!spoke || !chunks.length) { autoWanted = false; setAutoBtn("idle"); return; }
+    if (!spoke || !chunks.length) { autoWanted = false; setAutoBtn("idle"); toast("Nichts gehört – nochmal auf den grünen Knopf tippen."); return; }
     setAutoBtn("busy");
     const blob = new Blob(chunks, { type: (mime || "audio/webm").split(";")[0] });
     try {
       const j = await transcribe(blob);
       setAutoBtn(autoWanted && autoMode ? "busy" : "idle");
-      if (!j.text) { if (autoWanted && autoMode) recordAuto(); else { autoWanted = false; setAutoBtn("idle"); } return; }
+      if (!j.text) { if (autoWanted && autoMode) recordAuto(); else { autoWanted = false; setAutoBtn("idle"); toast("Nichts verstanden – bitte nochmal."); } return; }
       await handleText(j.lang === "uk" ? "uk" : "de", j.text, j.translation, true);
       if (!(autoWanted && autoMode)) { autoWanted = false; setAutoBtn("idle"); }
     } catch (e) {
@@ -451,7 +460,12 @@
 
   autoBtn.addEventListener("click", () => {
     unlockTTS();
-    if (recording || autoWanted) { autoWanted = false; return; }   // nochmal tippen = Stopp
+    if (recording) { manualStop = true; autoWanted = false; return; }   // nochmal tippen = fertig, wird übersetzt
+    if (autoWanted) { autoWanted = false; setAutoBtn("idle"); return; }
+    try {
+      if (!audioCtx || audioCtx.state === "closed") audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx.resume();
+    } catch {}
     autoWanted = true; recordAuto();
   });
 
